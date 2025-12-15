@@ -15,25 +15,36 @@ from sklearn.metrics import (
     r2_score
 )
 
-st.set_page_config(page_title="Churn Pipeline", layout="wide")
-st.title("Pipeline: Klasifikasi -> Regresi + Ensemble")
-st.caption("Model ringan: Logistic Regression (klasifikasi), VotingRegressor (ensemble regresi). Tidak pakai KNN dan tidak pakai Decision Tree tunggal.")
+# =========================
+# CONFIG
+# =========================
+st.set_page_config(page_title="Churn Risk Analysis", layout="wide")
+st.title("Churn Risk Analysis")
+st.caption(
+    "Pipeline: Klasifikasi (Random Forest) → Regresi (Ensemble VotingRegressor). "
+    "Tanpa KNN dan tanpa Decision Tree tunggal."
+)
 
 # =========================
-# LOAD MODEL
+# LOAD MODEL & ARTIFACT
 # =========================
 try:
-    clf = joblib.load("clf_logreg.pkl")
+    clf = joblib.load("rf_classifier.pkl")
     reg = joblib.load("reg_ensemble.pkl")
     base_cols = joblib.load("feature_columns_base.pkl")
 except Exception as e:
-    st.error("File model tidak ditemukan. Pastikan ada file berikut satu folder dengan app.py:")
-    st.code("clf_logreg.pkl\nreg_ensemble.pkl\nfeature_columns_base.pkl\nrequirements.txt")
+    st.error("Model tidak ditemukan. Pastikan file berikut ada satu folder dengan app.py:")
+    st.code(
+        "rf_classifier.pkl\n"
+        "reg_ensemble.pkl\n"
+        "feature_columns_base.pkl\n"
+        "requirements.txt"
+    )
     st.exception(e)
     st.stop()
 
 # =========================
-# PREPROCESS
+# PREPROCESS FUNCTION
 # =========================
 def preprocess_base(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
@@ -41,18 +52,19 @@ def preprocess_base(df: pd.DataFrame) -> pd.DataFrame:
     if "customer_id" in df.columns:
         df = df.drop(columns=["customer_id"])
 
-    # drop label dari fitur
     if "churn_risk" in df.columns:
         df = df.drop(columns=["churn_risk"])
 
-    # tanggal -> fitur numerik
+    # tanggal ke numerik
     if "first_purchase_date" in df.columns:
         df["first_purchase_date"] = pd.to_datetime(df["first_purchase_date"], errors="coerce")
     if "last_purchase_date" in df.columns:
         df["last_purchase_date"] = pd.to_datetime(df["last_purchase_date"], errors="coerce")
 
     if "first_purchase_date" in df.columns and "last_purchase_date" in df.columns:
-        df["customer_age_days"] = (df["last_purchase_date"] - df["first_purchase_date"]).dt.days
+        df["customer_age_days"] = (
+            df["last_purchase_date"] - df["first_purchase_date"]
+        ).dt.days
 
     for c in ["first_purchase_date", "last_purchase_date"]:
         if c in df.columns:
@@ -60,7 +72,7 @@ def preprocess_base(df: pd.DataFrame) -> pd.DataFrame:
 
     df = df.fillna(0)
 
-    # samakan kolom
+    # samakan kolom dengan saat training
     for c in base_cols:
         if c not in df.columns:
             df[c] = 0
@@ -68,11 +80,11 @@ def preprocess_base(df: pd.DataFrame) -> pd.DataFrame:
     return df[base_cols]
 
 # =========================
-# UPLOAD
+# UPLOAD DATA
 # =========================
-uploaded = st.file_uploader("Upload CSV", type=["csv"])
+uploaded = st.file_uploader("Upload file CSV", type=["csv"])
 if not uploaded:
-    st.info("Upload CSV dulu.")
+    st.info("Silakan upload file CSV terlebih dahulu.")
     st.stop()
 
 df_raw = pd.read_csv(uploaded)
@@ -85,12 +97,11 @@ X_base = preprocess_base(df_raw)
 # =========================
 # STEP 1: KLASIFIKASI
 # =========================
-st.header("Step 1: Klasifikasi (Logistic Regression)")
+st.header("Step 1: Klasifikasi (Random Forest)")
 
 pred_class = clf.predict(X_base)
 proba_churn1 = clf.predict_proba(X_base)[:, 1]
 
-# Visual: distribusi prediksi kelas
 c1, c2 = st.columns(2)
 
 with c1:
@@ -101,7 +112,6 @@ with c1:
     plt.ylabel("Jumlah")
     st.pyplot(fig)
 
-# Visual: confusion matrix jika ada label
 with c2:
     if "churn_risk" in df_raw.columns:
         y_true_bin = (df_raw["churn_risk"] >= 0.5).astype(int)
@@ -112,9 +122,9 @@ with c2:
         plt.title("Confusion Matrix")
         st.pyplot(fig)
     else:
-        st.info("Confusion Matrix muncul jika file CSV berisi kolom churn_risk (label asli).")
+        st.info("Confusion Matrix tampil jika kolom churn_risk tersedia.")
 
-# Visual tambahan: ROC Curve jika ada label
+# ROC Curve
 if "churn_risk" in df_raw.columns:
     st.subheader("ROC Curve (Klasifikasi)")
     y_true_bin = (df_raw["churn_risk"] >= 0.5).astype(int)
@@ -134,21 +144,20 @@ if "churn_risk" in df_raw.columns:
 # =========================
 # STEP 2: REGRESI + ENSEMBLE
 # =========================
-st.header("Step 2: Regresi + Ensemble (VotingRegressor)")
+st.header("Step 2: Regresi (Ensemble VotingRegressor)")
 
 X_reg = X_base.copy()
 X_reg["pred_proba_churn1"] = proba_churn1
+
 pred_reg = reg.predict(X_reg)
 
-# Visual: histogram hasil regresi
 fig = plt.figure()
 plt.hist(pred_reg, bins=30)
-plt.title("Distribusi Prediksi churn_risk (Regresi)")
+plt.title("Distribusi Prediksi churn_risk")
 plt.xlabel("Nilai churn_risk")
 plt.ylabel("Frekuensi")
 st.pyplot(fig)
 
-# Visual tambahan: Actual vs Predicted jika ada label
 if "churn_risk" in df_raw.columns:
     st.subheader("Actual vs Predicted (Regresi)")
     y_true_reg = df_raw["churn_risk"].astype(float)
@@ -157,7 +166,7 @@ if "churn_risk" in df_raw.columns:
     plt.scatter(y_true_reg, pred_reg)
     plt.xlabel("Actual churn_risk")
     plt.ylabel("Predicted churn_risk")
-    plt.title("Scatter: Actual vs Predicted")
+    plt.title("Actual vs Predicted")
     st.pyplot(fig)
 
     st.subheader("Evaluasi Regresi")
